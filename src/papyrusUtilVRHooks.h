@@ -384,6 +384,52 @@ namespace PapyrusUtilVRHooks
 		return form;
 	}
 
+	struct ScanCellNPCsIsDeadFix
+	{
+			static void Install(std::uintptr_t a_base)
+			{
+					struct Patch
+					{
+							const char* name;
+							std::uintptr_t offset;
+					};
+
+					constexpr Patch patches[] = {
+							{ "ScanCellNPCs", 0x644E5 },
+							{ "ScanCellNPCsByFaction", 0x6499A }
+					};
+
+					bool allValid = true;
+
+					// Check both original bytes before modifying either location.
+					for (const auto& patch : patches) {
+							auto target = a_base + patch.offset;
+							auto current = *reinterpret_cast<const std::uint8_t*>(target);
+
+							if (current != 0xC8) {
+									logger::error(
+											"{} IsDead fix: unexpected byte {:02X} at {:X}",
+											patch.name, current, target);
+									allValid = false;
+							}
+					}
+
+					if (!allValid) {
+							logger::error("ScanCellNPCs IsDead fixes skipped: validation failed");
+							return;
+					}
+
+					for (const auto& patch : patches) {
+							auto target = a_base + patch.offset;
+							REL::safe_write(target, std::uint8_t{ 0xD0 });
+
+							logger::info(
+									"{} IsDead fix applied: vtable offset 0x4C8 -> 0x4D0",
+									patch.name);
+					}
+			}
+	};
+
 	struct Patches
 	{
 		std::string name;
@@ -404,6 +450,13 @@ namespace PapyrusUtilVRHooks
 
 		auto papyrusutil_base = reinterpret_cast<uintptr_t>(GetModuleHandleA("PapyrusUtil"));
 
+		if (!papyrusutil_base) {
+			logger::error("PapyrusUtil.dll not found: cannot install hooks");
+			return;
+		}
+
+		logger::info("PapyrusUtil base address: {:X}", papyrusutil_base);
+
 		// Allocate space near the module's address for all of our assembly hooks to go into
 		// Each hook has to be within 2 GB of the trampoline space for the REL 32-bit jmps to work
 		// The trampoline logic checks for first available region to allocate from 2 GB below addr to 2 GB above addr
@@ -423,5 +476,6 @@ namespace PapyrusUtilVRHooks
 		UnkFileNameHook::Install(papyrusutil_base);
 		UnkCompileIndex::Install(papyrusutil_base);
 		saveIndexHooks::Install(papyrusutil_base);
+		ScanCellNPCsIsDeadFix::Install(papyrusutil_base);
 	}
 }
